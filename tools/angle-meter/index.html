@@ -235,6 +235,54 @@ Point the camera square at the leg plane.</p>
       <table id="tune"></table>
       <p class="note">Pixels found: <span id="counts" style="font-family:var(--mono)">--</span></p>
     </details>
+
+    <div class="panel" style="margin-top:14px">
+      <h2>Automatic calibration</h2>
+      <div class="controls" style="margin:0 0 10px">
+        <button id="serconn">Connect Arduino</button>
+        <span id="serstat" style="font-family:var(--mono);font-size:12px;color:var(--dim)">not connected</span>
+      </div>
+
+      <table style="margin:0">
+        <tr><td><label>channel</label></td><td>
+          <select id="cal-ch">
+            <option value="1" selected>1, hip pitch, reads thigh</option>
+            <option value="2">2, knee, reads t3</option>
+            <option value="0">0, hip roll, reads hip to foot</option>
+          </select></td></tr>
+        <tr><td><label>sweep</label></td><td>
+          <input type="number" id="cal-lo" value="1150" step="10"> to
+          <input type="number" id="cal-hi" value="1750" step="10"> us</td></tr>
+        <tr><td><label>points</label></td><td>
+          <input type="number" id="cal-n" value="25" min="4" max="120"> per pass</td></tr>
+        <tr><td><label>settle</label></td><td>
+          <input type="number" id="cal-settle" value="2.0" step="0.5" min="0.5"> s,
+          then wait for steady</td></tr>
+        <tr><td><label>passes</label></td><td>
+          <select id="cal-passes">
+            <option value="2" selected>up and down, measures backlash</option>
+            <option value="1">up only</option>
+          </select></td></tr>
+        <tr><td><label>hold ch1</label></td><td>
+          <input type="number" id="cal-hold" value="1500" step="10"> us, for the knee sweep</td></tr>
+      </table>
+
+      <div class="controls" style="margin:12px 0 0">
+        <button id="cal-start" class="primary">Start</button>
+        <button id="cal-stop">Stop</button>
+        <span id="cal-prog" style="font-family:var(--mono);font-size:12px;color:var(--dim)"></span>
+      </div>
+
+      <canvas id="cal-plot" width="620" height="150"
+              style="width:100%;margin-top:12px;background:#000;border:1px solid var(--line)"></canvas>
+      <p class="note" style="margin-top:4px">Residuals against pulse. <b>Scatter
+      means random error</b>, which more points beat down. <b>A curve or a
+      split between the two passes is systematic</b>, and no number of points
+      will touch it.</p>
+
+      <pre id="cal-out" style="font-family:var(--mono);font-size:12px;color:var(--text);background:#000;border:1px solid var(--line);padding:9px;margin-top:10px;white-space:pre-wrap;min-height:40px"></pre>
+    </div>
+
   </div>
 </div>
 
@@ -481,6 +529,8 @@ function pushHistory(id, v) {
   return Math.max.apply(null, a) - Math.min.apply(null, a);
 }
 
+const latest = {};
+
 function setReadout(id, value) {
   const box = document.getElementById(id);
   const val = box.querySelector(".val");
@@ -492,6 +542,7 @@ function setReadout(id, value) {
     cmd.textContent = "pt --";
     st.textContent = "marker lost"; st.className = "steady bad";
     history[id] = [];
+    latest[id] = { value: null, spread: null };
     return;
   }
   val.classList.remove("stale");
@@ -499,6 +550,7 @@ function setReadout(id, value) {
   cmd.textContent = "pt " + value.toFixed(1);
 
   const spread = pushHistory(id, value);
+  latest[id] = { value: value, spread: spread };
   if (spread === null) { st.textContent = "settling"; st.className = "steady"; }
   else if (spread < 0.4) { st.textContent = "steady +/-" + (spread / 2).toFixed(2); st.className = "steady ok"; }
   else { st.textContent = "moving +/-" + (spread / 2).toFixed(2); st.className = "steady bad"; }
@@ -704,6 +756,228 @@ function drawOverlay() {
   }
 }
 function line(a, b) { ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke(); }
+
+
+/* ------------------------------------------------- automatic calibration */
+
+/* The browser owns the data. It knows every pulse it commanded and every angle
+   it measured, so the fit, the residuals and the hysteresis are all computed
+   here. The Mega is only asked to move, which sidesteps its ten-point buffer
+   entirely and means a sweep can be as long as patience allows. */
+
+const cal = { running: false, pts: [], sub: null };
+
+async function serialStatus() {
+  try {
+    const r = await fetch("/api/serial/status");
+    return await r.json();
+  } catch (e) { return { available: false, error: String(e) }; }
+}
+
+async function serialCmd(cmd, waitMs) {
+  const r = await fetch("/api/serial/cmd", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ cmd: cmd, wait_ms: waitMs || 250 }),
+  });
+  if (!r.ok) throw new Error((await r.json()).error || r.statusText);
+  return (await r.json()).lines || [];
+}
+
+function showSerial(st) {
+  const el2 = document.getElementById("serstat");
+  if (st.connected) { el2.textContent = "connected on " + st.port; el2.style.color = "#5fbf5f"; }
+  else { el2.textContent = st.error || "not connected"; el2.style.color = "var(--orange)"; }
+}
+
+document.getElementById("serconn").addEventListener("click", async () => {
+  showSerial({ error: "connecting, the board resets..." });
+  const r = await fetch("/api/serial/open", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+  showSerial(await r.json());
+});
+serialStatus().then(showSerial);
+
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+/* Wait for the readout to stop moving. The settle delay alone is a guess; this
+   checks. A servo that is still creeping, or a marker flickering in and out,
+   both show up as spread and both would poison the point. */
+async function waitSteady(id, timeoutMs) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < timeoutMs) {
+    const L = latest[id];
+    if (L && L.value !== null && L.spread !== null && L.spread < 0.35) return L.value;
+    if (!cal.running) return null;
+    await sleep(120);
+  }
+  const L = latest[id];
+  return (L && L.value !== null) ? L.value : null;
+}
+
+/* The firmware clamps to the channel's limits, so what it ended up at is not
+   necessarily what was asked for. Read it back rather than assume. */
+function parsePulse(lines) {
+  for (const ln of lines) {
+    const m = /ch\s+\d+\s+\S+\s+(\d+)\s*us/.exec(ln);
+    if (m) return +m[1];
+  }
+  return null;
+}
+
+function fitLine(pts) {
+  const n = pts.length;
+  if (n < 3) return null;
+  let sx = 0, sy = 0, sxx = 0, sxy = 0;
+  for (const p of pts) { sx += p.x; sy += p.y; sxx += p.x * p.x; sxy += p.x * p.y; }
+  const den = n * sxx - sx * sx;
+  if (Math.abs(den) < 1e-9) return null;
+  const slope = (n * sxy - sx * sy) / den;
+  const zero = (sy - slope * sx) / n;
+  let ss = 0, worst = 0;
+  for (const p of pts) {
+    p.res = p.y - (zero + slope * p.x);
+    ss += p.res * p.res;
+    worst = Math.max(worst, Math.abs(p.res));
+  }
+  const k = 180 / Math.PI / Math.abs(slope);
+  return { n, slope, zero, rmsDeg: Math.sqrt(ss / n) * k, worstDeg: worst * k };
+}
+
+function drawResiduals() {
+  const c = document.getElementById("cal-plot"), g = c.getContext("2d");
+  g.clearRect(0, 0, c.width, c.height);
+  g.fillStyle = "#000"; g.fillRect(0, 0, c.width, c.height);
+  if (!cal.pts.length) return;
+
+  const xs = cal.pts.map(p => p.y);            /* pulse */
+  const lo = Math.min.apply(null, xs), hi = Math.max.apply(null, xs);
+  const rs = cal.pts.filter(p => p.res !== undefined).map(p => Math.abs(p.res));
+  if (!rs.length) return;
+  const rmax = Math.max(Math.max.apply(null, rs), 1e-6);
+  const px = v => 34 + (c.width - 44) * (hi > lo ? (v - lo) / (hi - lo) : 0.5);
+  const py = v => c.height / 2 - (c.height / 2 - 14) * (v / rmax);
+
+  g.strokeStyle = "#2b2b2b"; g.lineWidth = 1;
+  g.beginPath(); g.moveTo(30, c.height / 2); g.lineTo(c.width - 6, c.height / 2); g.stroke();
+
+  const slope = cal.fitAll ? Math.abs(cal.fitAll.slope) : 1;
+  const deg = v => (v * 180 / Math.PI / slope).toFixed(2);
+  g.fillStyle = "#8a8a8a"; g.font = "10px ui-monospace, monospace";
+  g.fillText("+" + deg(rmax), 2, 14);
+  g.fillText("-" + deg(rmax), 2, c.height - 6);
+
+  for (const p of cal.pts) {
+    if (p.res === undefined) continue;
+    g.fillStyle = p.dir > 0 ? "#ff7a1a" : "#35c0d0";
+    g.beginPath(); g.arc(px(p.y), py(p.res), 2.6, 0, 6.284); g.fill();
+  }
+  g.fillStyle = "#ff7a1a"; g.fillText("up", c.width - 54, 14);
+  g.fillStyle = "#35c0d0"; g.fillText("down", c.width - 30, 14);
+}
+
+const READOUT = { "0": "r-leg", "1": "r-t2", "2": "r-t3" };
+
+async function runCalibration() {
+  const out = document.getElementById("cal-out");
+  const prog = document.getElementById("cal-prog");
+  const ch = document.getElementById("cal-ch").value;
+  const id = READOUT[ch];
+  const lo = +document.getElementById("cal-lo").value;
+  const hi = +document.getElementById("cal-hi").value;
+  const n = Math.max(4, +document.getElementById("cal-n").value);
+  const settle = Math.max(0.5, +document.getElementById("cal-settle").value) * 1000;
+  const passes = +document.getElementById("cal-passes").value;
+  const hold = +document.getElementById("cal-hold").value;
+
+  cal.pts = []; cal.fitAll = null;
+  out.textContent = "";
+  const log = t => { out.textContent += t + "\n"; out.scrollTop = out.scrollHeight; };
+
+  try {
+    if (ch === "2") {
+      /* The belt couples the knee to the hip, so the thigh has to be driven and
+         held for the whole sweep. A thigh that sags mid-sweep would look like
+         knee nonlinearity. */
+      await serialCmd("sel 1", 200);
+      await serialCmd("on", 200);
+      await serialCmd("us " + hold, 200);
+      log("holding ch1 at " + hold + " us, letting it settle");
+      await sleep(2500);
+    }
+    await serialCmd("sel " + ch, 200);
+    await serialCmd("on", 200);
+    await serialCmd("creep 400", 150);
+
+    const targets = [];
+    for (let i = 0; i < n; i++) targets.push(Math.round(lo + (hi - lo) * i / (n - 1)));
+    const order = passes === 2
+      ? targets.concat(targets.slice().reverse()).map((v, i) => ({ us: v, dir: i < n ? 1 : -1 }))
+      : targets.map(v => ({ us: v, dir: 1 }));
+
+    log("sweeping " + order.length + " points on channel " + ch);
+    const t0 = Date.now();
+
+    for (let i = 0; i < order.length && cal.running; i++) {
+      const tgt = order[i];
+      prog.textContent = (i + 1) + "/" + order.length + "   "
+        + Math.round((Date.now() - t0) / 1000) + "s elapsed";
+      await serialCmd("us " + tgt.us, 200);
+      await sleep(settle);
+      const angle = await waitSteady(id, 6000);
+      if (!cal.running) break;
+      if (angle === null) { log("point " + (i + 1) + ": marker lost, skipped"); continue; }
+      const lines = await serialCmd("show", 200);
+      const actual = parsePulse(lines);
+      if (actual === null) { log("point " + (i + 1) + ": no reply, skipped"); continue; }
+      cal.pts.push({ x: angle * Math.PI / 180, y: actual, dir: tgt.dir, deg: angle });
+      cal.fitAll = fitLine(cal.pts.slice());
+      drawResiduals();
+    }
+
+    prog.textContent = cal.running ? "done" : "stopped";
+
+    const up = cal.pts.filter(p => p.dir > 0);
+    const dn = cal.pts.filter(p => p.dir < 0);
+    const fAll = fitLine(cal.pts), fUp = fitLine(up), fDn = fitLine(dn);
+    cal.fitAll = fAll; drawResiduals();
+    if (!fAll) { log("not enough usable points"); return; }
+
+    log("");
+    log("both passes  n=" + fAll.n
+      + "  zero_us " + fAll.zero.toFixed(1)
+      + "  us_per_rad " + fAll.slope.toFixed(1)
+      + "  rms " + fAll.rmsDeg.toFixed(3) + " deg, worst " + fAll.worstDeg.toFixed(2));
+    if (fUp && fDn) {
+      log("up only     n=" + fUp.n + "  zero_us " + fUp.zero.toFixed(1)
+        + "  us_per_rad " + fUp.slope.toFixed(1) + "  rms " + fUp.rmsDeg.toFixed(3));
+      log("down only   n=" + fDn.n + "  zero_us " + fDn.zero.toFixed(1)
+        + "  us_per_rad " + fDn.slope.toFixed(1) + "  rms " + fDn.rmsDeg.toFixed(3));
+      /* Compare the two lines at the middle of the sweep. Whatever separates
+         them there is lost motion: the joint sits in a different place for the
+         same command depending on which way it arrived. */
+      const mid = cal.pts.reduce((a, p) => a + p.x, 0) / cal.pts.length;
+      const gap = Math.abs((fUp.zero + fUp.slope * mid) - (fDn.zero + fDn.slope * mid));
+      log("backlash    " + gap.toFixed(1) + " us = "
+        + (gap * 180 / Math.PI / Math.abs(fAll.slope)).toFixed(2) + " deg of lost motion");
+    }
+    log("");
+    log("{ " + fAll.zero.toFixed(1) + "f, " + fAll.slope.toFixed(1) + "f, lo, hi },");
+  } catch (e) {
+    log("error: " + e.message);
+  } finally {
+    cal.running = false;
+    document.getElementById("cal-start").textContent = "Start";
+  }
+}
+
+document.getElementById("cal-start").addEventListener("click", () => {
+  if (cal.running) return;
+  cal.running = true;
+  document.getElementById("cal-start").textContent = "Running";
+  runCalibration();
+});
+document.getElementById("cal-stop").addEventListener("click", () => { cal.running = false; });
 
 /* ------------------------------------------------------------------- loop */
 
