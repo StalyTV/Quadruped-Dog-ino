@@ -128,6 +128,31 @@ static bool i2c_probe(uint8_t a)
     return Wire.endTransmission() == 0;
 }
 
+static void scan_bus(void)
+{
+    uint8_t n = 0;
+    for (uint8_t a = 1; a < 127; a++) {
+        if (!i2c_probe(a)) continue;
+        Serial.print(F("  device at 0x"));
+        if (a < 16) Serial.print('0');
+        Serial.println(a, HEX);
+        n++;
+    }
+    if (!n) Serial.println(F("  nothing answered on the bus"));
+}
+
+/* Re-probed rather than remembered from boot, so that fixing a loose wire and
+   retrying works without reflashing. */
+static bool driver_ready(void)
+{
+    if (i2c_probe(PCA_ADDR)) return true;
+    Serial.println(F("PCA9685 is not answering at 0x40, so nothing can move."));
+    Serial.println(F("  SDA to Mega pin 20, SCL to pin 21, VCC to 5 V, grounds"));
+    Serial.println(F("  common. V+ on the terminal block is the servo supply and"));
+    Serial.println(F("  is separate. Try \"scan\" to see what is on the bus."));
+    return false;
+}
+
 static void write_us(uint8_t c, float us)
 {
     const float per_count = 1000000.0f / (4096.0f * (float)PWM_HZ);
@@ -268,7 +293,12 @@ static void command(char *s)
     char *arg = strchr(s, ' ');
     if (arg) { *arg++ = 0; while (*arg == ' ') arg++; }
 
-    if (!strcmp(s, "stand")) {
+    if (!strcmp(s, "scan")) {
+        Serial.println(F("scanning:"));
+        scan_bus();
+
+    } else if (!strcmp(s, "stand")) {
+        if (!driver_ready()) return;
         stride_cmd = 0.0f; freq_cmd = 0.0f;
         stride = 0.0f; freq = 0.0f; phi = 0.0f;
         ramp_left = STAND_RAMP_S;
@@ -278,6 +308,7 @@ static void command(char *s)
 
     } else if (!strcmp(s, "walk")) {
         if (state == OFF) { Serial.println(F("stand first")); return; }
+        if (!driver_ready()) return;
         state = WALKING;
         set_speed(speed_pct);
         Serial.println(F("walking"));
@@ -319,7 +350,7 @@ static void command(char *s)
         status();
 
     } else if (!strcmp(s, "?") || !strcmp(s, "help")) {
-        Serial.println(F("stand / walk / stop / off / status"));
+        Serial.println(F("stand / walk / stop / off / status / scan"));
         Serial.println(F("speed <0-100>   scales stride and frequency together"));
         Serial.println(F("freq <hz>       what speed 100 means, up to 2.0"));
         Serial.println(F("stride <mm>     override the stride, up to 90"));
@@ -339,7 +370,12 @@ void setup()
     Wire.begin();
     Serial.println(F("\nQuadrudog, one leg walking"));
     if (!i2c_probe(PCA_ADDR)) {
-        Serial.println(F("PCA9685 NOT FOUND at 0x40. SDA is pin 20, SCL pin 21."));
+        Serial.println(F("\nPCA9685 is not answering at 0x40."));
+        Serial.println(F("  SDA to Mega pin 20, SCL to pin 21, VCC to 5 V, grounds"));
+        Serial.println(F("  common. V+ on the terminal block is the servo supply"));
+        Serial.println(F("  and is separate. Scanning the bus:"));
+        scan_bus();
+        Serial.println(F("Fix it and type stand; the check runs again then.\n"));
     }
 
     pwm.begin();

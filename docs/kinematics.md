@@ -172,8 +172,16 @@ frame is assembled. It is not a runtime choice.
 
 - `ks = +1` puts the knee rearward: the thigh runs down and back, the shank down
   and forward. This is the Boston Dynamics silhouette, and it is what this robot
-  uses.
-- `ks = -1` is the human-like mirror, knee forward.
+  uses, on **all four legs**. The rear pair are built the same way round as the
+  front, not mirrored fore-aft, so `ks` is `+1` everywhere and the neutral pose
+  is identical on every leg.
+- `ks = -1` is the human-like mirror, knee forward. Unused here, kept because
+  the solver supports either and a later frame might want it.
+
+Left against right needs no special case at all. The leg-frame convention of
+section 1 makes the joint angles identical on both sides; the mirrored servo
+direction falls out of calibration as a negative `us_per_rad` and never appears
+in the kinematics.
 
 `t3` stays non-negative either way, so "zero is straight, positive is more bent"
 holds for both. Only the direction the shank leaves the thigh changes. Earlier
