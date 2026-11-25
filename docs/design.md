@@ -87,22 +87,37 @@ bus rather than the arithmetic. See `kinematics.md` section 7.
 Twelve of sixteen channels used, four spare. I2C to the Mega on SDA pin 20 and
 SCL pin 21.
 
-Channel map:
+Channel map. Four channels per leg with the fourth left empty, which wastes
+nothing because twelve servos on a sixteen channel board leave four spare
+either way, and buys two things: the gaps make a wiring loom self-documenting
+at a glance, and the channel is then
 
-| Ch | Leg        | Joint     |
-|----|------------|-----------|
-| 0  | Front left | hip roll  |
-| 1  | Front left | hip pitch |
-| 2  | Front left | knee      |
-| 3  | Front right| hip roll  |
-| 4  | Front right| hip pitch |
-| 5  | Front right| knee      |
-| 6  | Rear left  | hip roll  |
-| 7  | Rear left  | hip pitch |
-| 8  | Rear left  | knee      |
-| 9  | Rear right | hip roll  |
-| 10 | Rear right | hip pitch |
-| 11 | Rear right | knee      |
+    channel = leg * 4 + joint
+
+against `leg * 3 + joint` for a contiguous map. Leg order is the fixed one from
+`kinematics.md` section 1, and joint order is roll, pitch, knee.
+
+| Ch | Leg         | Joint     |
+|----|-------------|-----------|
+| 0  | Front left  | hip roll  |
+| 1  | Front left  | hip pitch |
+| 2  | Front left  | knee      |
+| 3  | *spare*     |           |
+| 4  | Front right | hip roll  |
+| 5  | Front right | hip pitch |
+| 6  | Front right | knee      |
+| 7  | *spare*     |           |
+| 8  | Rear left   | hip roll  |
+| 9  | Rear left   | hip pitch |
+| 10 | Rear left   | knee      |
+| 11 | *spare*     |           |
+| 12 | Rear right  | hip roll  |
+| 13 | Rear right  | hip pitch |
+| 14 | Rear right  | knee      |
+| 15 | *spare*     |           |
+
+The bench leg was calibrated on channels 0 to 2 before this map existed. It is
+the front right, so it moves to 4 to 6.
 
 Two things about this board are easy to get wrong:
 

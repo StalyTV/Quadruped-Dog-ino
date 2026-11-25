@@ -30,10 +30,24 @@
 static const LegGeom GEOM = { 42.0f, 80.0f, 80.0f, +1 };
 static const float BELT_N = 0.5f;          /* hip pulley over knee pulley */
 
-/* Front right leg, on channels 0 to 2. Measured on the bench; see
-   docs/kinematics.md section 8. us_per_rad is signed, so a servo that turns
-   the other way is simply a negative slope. */
-static const uint8_t CH_ROLL = 0, CH_PITCH = 1, CH_KNEE = 2;
+/* Which leg this is, in the fixed order 0 FL, 1 FR, 2 RL, 3 RR. The channel
+   map allows four per leg with the fourth spare, so moving a leg's plugs is a
+   change to this one number. See docs/design.md section 3.
+
+   Nothing else in this sketch is leg-specific: one leg lives entirely in its
+   own leg frame, so the side sign from kinematics.md section 1 never comes
+   into it. That starts to matter at four legs, with a body frame to convert
+   through. */
+static const uint8_t LEG = 1;              /* front right */
+
+/* Joint indices, which are what the calibration table is subscripted by. The
+   PCA9685 channel is LEG * 4 + joint; keeping the two apart is deliberate,
+   since conflating them is how a hip's pulse width ends up in a knee. */
+static const uint8_t J_ROLL = 0, J_PITCH = 1, J_KNEE = 2;
+static uint8_t channel_of(uint8_t joint) { return LEG * 4 + joint; }
+
+/* Measured on the bench; see docs/kinematics.md section 8. us_per_rad is
+   signed, so a servo that turns the other way is simply a negative slope. */
 static const ServoCal CAL[3] = {
     { 1650.0f,  646.1f, 1349, 1951 },      /* hip roll, magnitude assumed */
     { 1986.3f,  700.7f, 1100, 1770 },      /* hip pitch, 1770 is a hard stop */
@@ -124,7 +138,7 @@ static void write_us(uint8_t c, float us)
 
 static void release_all(void)
 {
-    for (uint8_t c = 0; c < 3; c++) pwm.setPWM(c, 0, 4096);
+    for (uint8_t j = 0; j < 3; j++) pwm.setPWM(channel_of(j), 0, 4096);
     driven = false;
     state = OFF;
 }
@@ -164,9 +178,9 @@ static void control_step(float dt)
     const float q3 = knee_servo_angle(t2, t3, GEOM.ks, BELT_N);
     bool clamped = false;
     const float want[3] = {
-        (float)servo_pulse(&CAL[CH_ROLL],  t1, &clamped),
-        (float)servo_pulse(&CAL[CH_PITCH], t2, &clamped),
-        (float)servo_pulse(&CAL[CH_KNEE],  q3, &clamped),
+        (float)servo_pulse(&CAL[J_ROLL],  t1, &clamped),
+        (float)servo_pulse(&CAL[J_PITCH], t2, &clamped),
+        (float)servo_pulse(&CAL[J_KNEE],  q3, &clamped),
     };
     if (clamped) clamp_hits++;
 
@@ -194,7 +208,7 @@ static void control_step(float dt)
         } else {
             out_us[c] = want[c];
         }
-        if (driven) write_us(c, out_us[c]);
+        if (driven) write_us(channel_of(c), out_us[c]);
     }
     if (ramp_left > 0.0f) ramp_left -= dt;
 }
