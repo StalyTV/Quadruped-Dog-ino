@@ -27,7 +27,10 @@
 #include <Wire.h>
 #include <Adafruit_PWMServoDriver.h>
 
-static const uint8_t NUM_CH = 12;
+/* All sixteen, not just the twelve that carry servos. The channel map leaves
+   the fourth of each group of four spare, so the legs live at 0-2, 4-6, 8-10
+   and 12-14; capping this at 12 put the rear right leg out of reach. */
+static const uint8_t NUM_CH = 16;
 static const uint8_t MAX_PT = 10;
 
 /* Deliberately narrow to start with. A servo driven past its mechanical stop
@@ -189,16 +192,22 @@ static bool fit_channel(uint8_t c)
 static void dump(void)
 {
     Serial.println();
-    Serial.println(F("/* paste into the firmware. theta in radians. */"));
-    Serial.println(F("const ServoCal cal[12] = {"));
+    Serial.println(F("/* paste into the firmware. theta in radians."));
+    Serial.println(F("   Subscripted by PCA9685 channel, so leg * 4 + joint. */"));
+    Serial.println(F("const ServoCal cal[16] = {"));
+    static const char *LEGN[] = { "FL", "FR", "RL", "RR" };
+    static const char *JN[] = { "roll ", "pitch", "knee " };
     for (uint8_t c = 0; c < NUM_CH; c++) {
         Serial.print(F("  { "));
         Serial.print(ch[c].fitted ? ch[c].zero_us : 0.0f, 1); Serial.print(F("f, "));
         Serial.print(ch[c].fitted ? ch[c].us_per_rad : 0.0f, 1); Serial.print(F("f, "));
         Serial.print(ch[c].lo_us); Serial.print(F(", "));
-        Serial.print(ch[c].hi_us); Serial.print(F(" },"));
-        if (!ch[c].fitted) Serial.print(F("   /* NOT CALIBRATED */"));
-        Serial.println();
+        Serial.print(ch[c].hi_us); Serial.print(F(" },   /* "));
+        Serial.print(c); Serial.print(' ');
+        if ((c & 3) == 3) Serial.print(F("spare"));
+        else { Serial.print(LEGN[c >> 2]); Serial.print(' '); Serial.print(JN[c & 3]); }
+        if (!ch[c].fitted && (c & 3) != 3) Serial.print(F("  NOT CALIBRATED"));
+        Serial.println(F(" */"));
     }
     Serial.println(F("};"));
     Serial.println();
@@ -231,7 +240,7 @@ static void show(void)
 static void help(void)
 {
     Serial.println(F(
-        "\nsel <c>      select channel 0-11\n"
+        "\nsel <c>      select channel 0-15\n"
         "on / off     drive or release the selected channel\n"
         "stop         release every channel\n"
         "us <n>       move to n microseconds\n"
@@ -264,7 +273,10 @@ static void command(char *s)
 
     if (!strcmp(s, "sel") && arg) {
         int c = atoi(arg);
-        if (c < 0 || c >= NUM_CH) { Serial.println(F("channel out of range")); return; }
+        if (c < 0 || c >= NUM_CH) {
+            Serial.println(F("channel out of range, 0 to 15"));
+            return;
+        }
         sel = (uint8_t)c; show();
 
     } else if (!strcmp(s, "on")) {
