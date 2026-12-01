@@ -209,6 +209,28 @@ Rules:
 - Servo power and logic power are separate supplies with a common ground.
   Grounds must be tied together at a single point, or the PWM signals have no
   reliable reference.
+- **No servo return current through the logic ground.** The UBEC's negative
+  goes straight to the PCA9685's screw terminal on thick wire, and the logic
+  reference is a thin wire tapped off that terminal to the Mega and the ESP32.
+  The servo loop is then UBEC to PCA9685 to servos and nowhere else.
+
+  Two reasons, and the second arrives first. Breadboard contacts and jumper
+  wire are good for about an ampere; one DS3230 draws several on a hard move
+  and more stalled, so twelve of them will damage anything they return
+  through. And well below that, current through a shared ground is a voltage
+  drop, which appears as ground bounce between the Mega and the PCA9685 --
+  precisely the two points the PWM signal is referenced between. A few amps
+  through 50 milliohms is over a hundred millivolts sitting under the logic.
+  It presents as twitching servos or intermittent I2C that tracks the load,
+  which is a miserable thing to chase.
+
+  Measurable in two minutes: millivolts DC between a Mega GND pin and the
+  PCA9685's GND while the leg moves. Under about 20 mV is fine. A hundred or
+  more means the reference path is carrying servo current.
+
+  All the Mega's GND pins are one net internally, so which is used makes no
+  difference. The same is true of the PCA9685's terminal-block GND and its
+  header GND.
 - Do not power the Mega from the 6 V servo rail through an inappropriate pin.
   Give it its own regulated path.
 - The switch on the UBEC is an output enable, not a voltage selector. Verify
