@@ -263,6 +263,21 @@ static void help(void)
 
 /* ----------------------------------------------------------------- command */
 
+/* Say so when the soft limits bite. Silently clamping leaves you watching a
+   joint that will not move and no clue why, which is indistinguishable from
+   the mechanical stop you are usually hunting for at the time. */
+static void move_to(float want, Channel &k)
+{
+    k.tgt_us = constrain(want, (float)k.lo_us, (float)k.hi_us);
+    if (fabsf(want - k.tgt_us) > 0.5f) {
+        Serial.print(F("clamped to the soft limits "));
+        Serial.print(k.lo_us); Serial.print(F(" to ")); Serial.print(k.hi_us);
+        Serial.println(F(", widen with \"range <lo> <hi>\" first"));
+    }
+    if (!k.driven) Serial.println(F("channel is off, use \"on\" first"));
+    show();
+}
+
 static void command(char *s)
 {
     while (*s == ' ') s++;
@@ -295,15 +310,10 @@ static void command(char *s)
         Serial.println(F("all channels released"));
 
     } else if (!strcmp(s, "us") && arg) {
-        k.tgt_us = constrain((float)atof(arg), (float)k.lo_us, (float)k.hi_us);
-        if (!k.driven) Serial.println(F("channel is off, use \"on\" first"));
-        show();
+        move_to((float)atof(arg), k);
 
     } else if (!strcmp(s, "j") && arg) {
-        k.tgt_us = constrain(k.tgt_us + (float)atof(arg),
-                             (float)k.lo_us, (float)k.hi_us);
-        if (!k.driven) Serial.println(F("channel is off, use \"on\" first"));
-        show();
+        move_to(k.tgt_us + (float)atof(arg), k);
 
     } else if (!strcmp(s, "range") && arg) {
         char *b = strchr(arg, ' ');
