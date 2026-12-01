@@ -160,11 +160,17 @@ void loop()
         Serial.print(F("frames ")); Serial.print(frames);
         Serial.print(F("  idle ")); Serial.print(drops);
         if (live) {
+            /* All six, not three. Every one of them has a sign that can be
+               wrong, and the ones left off a status line are the ones nobody
+               checks until the robot leans the wrong way. */
             Serial.print(F("  vx ")); Serial.print(c.vx, 2);
             Serial.print(F(" vy ")); Serial.print(c.vy, 2);
             Serial.print(F(" w ")); Serial.print(c.omega, 2);
-            Serial.print(F("  mode ")); Serial.print(c.mode);
-            Serial.print(F("  battery ")); Serial.print(pad.battery);
+            Serial.print(F(" | roll ")); Serial.print(c.roll, 2);
+            Serial.print(F(" pitch ")); Serial.print(c.pitch, 2);
+            Serial.print(F(" h ")); Serial.print(c.height, 2);
+            Serial.print(F(" | mode ")); Serial.print(c.mode);
+            Serial.print(F(" batt ")); Serial.print(pad.battery);
             Serial.print('%');
         }
         if (estop) Serial.print(F("  ESTOP"));
