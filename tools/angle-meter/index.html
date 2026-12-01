@@ -796,7 +796,12 @@ document.getElementById("serconn").addEventListener("click", async () => {
     method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
   showSerial(await r.json());
 });
+/* Polled, not fetched once at load. The bridge can come up after the page
+   does, or drop when the board is unplugged, and a status line that was only
+   ever true at load time is worse than none: it says "not connected" at a
+   bridge that is working, and nothing at all when one dies mid-sweep. */
 serialStatus().then(showSerial);
+setInterval(() => { if (!cal.running) serialStatus().then(showSerial); }, 3000);
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
