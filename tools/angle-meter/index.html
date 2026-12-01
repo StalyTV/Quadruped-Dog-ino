@@ -244,12 +244,20 @@ Point the camera square at the leg plane.</p>
       </div>
 
       <table style="margin:0">
-        <tr><td><label>channel</label></td><td>
-          <select id="cal-ch">
-            <option value="1" selected>1, hip pitch, reads thigh</option>
-            <option value="2">2, knee, reads t3</option>
-            <option value="0">0, hip roll, reads hip to foot</option>
+        <tr><td><label>leg</label></td><td>
+          <select id="cal-leg">
+            <option value="0">0 front left</option>
+            <option value="1" selected>1 front right</option>
+            <option value="2">2 rear left</option>
+            <option value="3">3 rear right</option>
           </select></td></tr>
+        <tr><td><label>joint</label></td><td>
+          <select id="cal-joint">
+            <option value="1" selected>hip pitch, reads thigh</option>
+            <option value="2">knee, reads t3</option>
+            <option value="0">hip roll, reads hip to foot</option>
+          </select>
+          <span id="cal-chan" style="font-family:var(--mono);color:var(--orange)"></span></td></tr>
         <tr><td><label>sweep</label></td><td>
           <input type="number" id="cal-lo" value="1150" step="10"> to
           <input type="number" id="cal-hi" value="1750" step="10"> us</td></tr>
@@ -263,8 +271,9 @@ Point the camera square at the leg plane.</p>
             <option value="2" selected>up and down, measures backlash</option>
             <option value="1">up only</option>
           </select></td></tr>
-        <tr><td><label>hold ch1</label></td><td>
-          <input type="number" id="cal-hold" value="1500" step="10"> us, for the knee sweep</td></tr>
+        <tr><td><label>hold hip</label></td><td>
+          <input type="number" id="cal-hold" value="1500" step="10"> us
+          <span id="cal-holdch" style="font-family:var(--mono);color:var(--dim)"></span></td></tr>
       </table>
 
       <div class="controls" style="margin:12px 0 0">
@@ -883,11 +892,32 @@ function drawResiduals() {
 
 const READOUT = { "0": "r-leg", "1": "r-t2", "2": "r-t3" };
 
+/* The channel map is leg * 4 + joint, with the fourth of each group spare.
+   See docs/design.md section 3. Joint order is roll, pitch, knee. */
+function calLeg()   { return +document.getElementById("cal-leg").value; }
+function calJoint() { return +document.getElementById("cal-joint").value; }
+function calChannel() { return calLeg() * 4 + calJoint(); }
+function calHipChannel() { return calLeg() * 4 + 1; }
+
+/* Spell the channel out next to the selectors. Picking a leg and a joint and
+   being shown "channel 14" is the difference between a wrong sweep caught in
+   a second and one caught after twenty minutes of recording. */
+function refreshCalLabels() {
+  document.getElementById("cal-chan").textContent = "  channel " + calChannel();
+  document.getElementById("cal-holdch").textContent =
+    "on channel " + calHipChannel() + ", for the knee sweep";
+}
+document.getElementById("cal-leg").addEventListener("change", refreshCalLabels);
+document.getElementById("cal-joint").addEventListener("change", refreshCalLabels);
+refreshCalLabels();
+
 async function runCalibration() {
   const out = document.getElementById("cal-out");
   const prog = document.getElementById("cal-prog");
-  const ch = document.getElementById("cal-ch").value;
-  const id = READOUT[ch];
+  const joint = calJoint();
+  const ch = calChannel();
+  const hipCh = calHipChannel();
+  const id = READOUT[String(joint)];
   const lo = +document.getElementById("cal-lo").value;
   const hi = +document.getElementById("cal-hi").value;
   const n = Math.max(4, +document.getElementById("cal-n").value);
@@ -900,14 +930,14 @@ async function runCalibration() {
   const log = t => { out.textContent += t + "\n"; out.scrollTop = out.scrollHeight; };
 
   try {
-    if (ch === "2") {
-      /* The belt couples the knee to the hip, so the thigh has to be driven and
-         held for the whole sweep. A thigh that sags mid-sweep would look like
-         knee nonlinearity. */
-      await serialCmd("sel 1", 200);
+    if (joint === 2) {
+      /* The belt couples the knee to the hip, so this leg's thigh has to be
+         driven and held for the whole sweep. A thigh that sags mid-sweep would
+         read as knee nonlinearity. */
+      await serialCmd("sel " + hipCh, 200);
       await serialCmd("on", 200);
       await serialCmd("us " + hold, 200);
-      log("holding ch1 at " + hold + " us, letting it settle");
+      log("holding channel " + hipCh + " at " + hold + " us, letting it settle");
       await sleep(2500);
     }
     await serialCmd("sel " + ch, 200);
@@ -920,7 +950,8 @@ async function runCalibration() {
       ? targets.concat(targets.slice().reverse()).map((v, i) => ({ us: v, dir: i < n ? 1 : -1 }))
       : targets.map(v => ({ us: v, dir: 1 }));
 
-    log("sweeping " + order.length + " points on channel " + ch);
+    log("sweeping " + order.length + " points on channel " + ch
+      + "  (leg " + calLeg() + ", joint " + joint + ")");
     const t0 = Date.now();
 
     for (let i = 0; i < order.length && cal.running; i++) {
