@@ -14,7 +14,7 @@
 #include <stdlib.h>
 
 static const LegGeom G = { 42.0f, 80.0f, 80.0f, +1 };
-static const Gait GT = { 66.0f, 0.50f, 10.0f, 122.0f, -6.0f };
+static const Gait GT = { 42.0f, 0.50f, 8.0f, 126.0f, 2.0f };
 
 static int failures = 0;
 static void check(const char *what, int ok, const char *detail)
@@ -125,10 +125,18 @@ int main(void)
 
     puts("5. The whole cycle stays reachable and inside the servo limits");
     {
-        const ServoCal cal[3] = {
-            { 1470.0f,  642.0f, 1400, 1540 },
-            { 2002.8f,  663.5f, 1150, 1750 },
-            {  155.8f,  645.9f, 1150, 1750 },
+        /* All four legs, the table the firmware actually carries. Each horn
+           landed somewhere different, so a gait that clears one leg's limits
+           can still bottom out another's; only checking all four catches it. */
+        const ServoCal cal[16] = {
+            { 1430.0f, -642.0f, 1360, 1500 }, {  884.2f, -663.5f, 1150, 1750 },
+            { 2782.4f, -661.8f, 1150, 1750 }, {    0.0f,    0.0f, 1000, 2000 },
+            { 1470.0f,  642.0f, 1400, 1540 }, { 2002.8f,  663.5f, 1150, 1750 },
+            {  155.8f,  645.9f, 1150, 1750 }, {    0.0f,    0.0f, 1000, 2000 },
+            { 1450.0f, -642.0f, 1380, 1520 }, {  977.7f, -652.9f, 1150, 1750 },
+            { 2866.3f, -631.6f, 1150, 1750 }, {    0.0f,    0.0f, 1000, 2000 },
+            { 1500.0f,  642.0f, 1430, 1570 }, { 2024.3f,  663.5f, 1150, 1750 },
+            {  283.3f,  629.4f, 1150, 1750 }, {    0.0f,    0.0f, 1000, 2000 },
         };
         int unreachable = 0, clamped_count = 0;
         float peak_reach = 0.0f;
@@ -142,11 +150,13 @@ int main(void)
             if (reach > peak_reach) peak_reach = reach;
 
             const float q3 = knee_servo_angle(t2, t3, G.ks, 0.5f);
-            bool c = false;
-            servo_pulse(&cal[0], t1, &c);
-            servo_pulse(&cal[1], t2, &c);
-            servo_pulse(&cal[2], q3, &c);
-            if (c) clamped_count++;
+            const float ang[3] = { t1, t2, q3 };
+            for (int leg = 0; leg < 4; leg++) {
+                bool c = false;
+                for (int j = 0; j < 3; j++)
+                    servo_pulse(&cal[leg * 4 + j], ang[j], &c);
+                if (c) clamped_count++;
+            }
         }
         snprintf(buf, sizeof buf, "%d unreachable samples", unreachable);
         check("every phase of the cycle solves", unreachable == 0, buf);
