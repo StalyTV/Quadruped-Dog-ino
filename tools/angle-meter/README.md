@@ -117,3 +117,18 @@ Likely systematic contributors, none of which averaging touches: the camera not
 being exactly square to the leg plane, which compresses measured angles; a
 marker sitting a millimetre or two off the joint centre; and the linkage not
 being quite as linear as the model assumes.
+
+### Results are kept between sweeps
+
+Each finished sweep is stored in the browser under its channel number, so the
+twelve of them accumulate rather than each one replacing the last. They survive
+a reload and the phone going to sleep.
+
+They do not survive the browser's site data being cleared, and they live on
+whichever device ran the sweeps. So copy them out when the set is done: the
+stored results panel renders the whole `ServoCal cal[16]` array ready to paste,
+and the raw points too.
+
+Note the Mega has none of this. The sweep keeps its data in the browser rather
+than spending the firmware's ten-point buffer, so `dump` on the calibration
+sketch shows only what was recorded by hand with `pt`.
