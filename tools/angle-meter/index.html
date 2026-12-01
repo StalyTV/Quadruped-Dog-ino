@@ -240,6 +240,7 @@ Point the camera square at the leg plane.</p>
       <h2>Automatic calibration</h2>
       <div class="controls" style="margin:0 0 10px">
         <button id="serconn">Connect Arduino</button>
+        <button id="serdisc">Release port</button>
         <span id="serstat" style="font-family:var(--mono);font-size:12px;color:var(--dim)">not connected</span>
       </div>
 
@@ -908,6 +909,15 @@ function showSerial(st) {
   if (st.connected) { el2.textContent = "connected on " + st.port; el2.style.color = "#5fbf5f"; }
   else { el2.textContent = st.error || "not connected"; el2.style.color = "var(--orange)"; }
 }
+
+/* Only one process can hold a serial port, and while this one does, uploading
+   fails with avrdude timing out and saying nothing about the cause. Release it
+   before reflashing. */
+document.getElementById("serdisc").addEventListener("click", async () => {
+  await fetch("/api/serial/close", { method: "POST",
+    headers: { "Content-Type": "application/json" }, body: "{}" });
+  showSerial(await serialStatus());
+});
 
 document.getElementById("serconn").addEventListener("click", async () => {
   showSerial({ error: "connecting, the board resets..." });

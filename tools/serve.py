@@ -181,6 +181,15 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             ok = bridge.open(req.get("port") or None)
             return self._json({"ok": ok, "port": bridge.port, "error": bridge.error})
 
+        if self.path == "/api/serial/close":
+            # Letting go without stopping the server, so the board can be
+            # reflashed mid-session. Holding the port makes avrdude time out
+            # with nothing to say about why, which is a miserable ten minutes.
+            bridge.close()
+            bridge.port = None
+            bridge.error = "released, press Connect to take it back"
+            return self._json({"ok": True})
+
         if self.path == "/api/serial/cmd":
             if not bridge.ser:
                 return self._json({"error": bridge.error or "not connected"}, 503)
