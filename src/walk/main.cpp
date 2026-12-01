@@ -49,18 +49,37 @@ static uint8_t channel_of(uint8_t joint) { return LEG * 4 + joint; }
 /* Measured on the bench; see docs/kinematics.md section 8. us_per_rad is
    signed, so a servo that turns the other way is simply a negative slope. */
 static const ServoCal CAL[3] = {
-    { 1650.0f,  646.1f, 1349, 1951 },      /* hip roll, magnitude assumed */
-    { 1986.3f,  700.7f, 1100, 1770 },      /* hip pitch, 1770 is a hard stop */
-    {  185.3f,  646.1f,  850, 2070 },      /* knee, takes q3 and not t3 */
+    /* Hip roll's zero is the pulse at which the leg plane is vertical,
+       measured directly. Its slope magnitude is the mean the four knees imply
+       rather than a sweep of its own, and its sign came from watching which
+       way the foot swings. Limits are tight because this gait never abducts;
+       widen them when strafing arrives. */
+    { 1470.0f,  642.0f, 1400, 1540 },
+    /* Limits are the range actually swept, not what the geometry allows. The
+       old mounting stopped hard at 1770 and nothing has yet shown this one
+       goes further. */
+    { 2002.8f,  663.5f, 1150, 1750 },
+    /* Takes q3, not t3. Same reasoning on the limits. */
+    {  155.8f,  645.9f, 1150, 1750 },
 };
 
-/* Stride and stance are what this leg can actually reach, not what the
-   geometry alone would allow. The hip pitch stop at 1770 us caps the thigh at
-   -17.7 degrees, which is only 22 degrees forward of neutral against 33
-   degrees back, so the usable travel is badly off centre. Moving the neutral
-   foot position 12 mm behind the pitch axis re-centres it and buys back most
-   of the stride the stop costs: 90 mm instead of 70. */
-static const Gait BASE = { 90.0f, 0.50f, 30.0f, 125.0f, -12.0f };
+/* Deliberately small, because it is bounded by what has been *verified*
+   rather than by what the geometry allows. Both joints were only ever swept
+   over 1150 to 1750 us, so that is the only range known to be free of
+   mechanical stops, and this gait stays inside it with margin:
+
+       hip pitch  1317 to 1737 us
+       knee       1151 to 1747 us
+
+   The 10 mm step height is what buys the stride. Lifting the foot folds the
+   knee hard, and the knee's verified window is only about 290 us either side
+   of its neutral, so a 30 mm lift alone consumes most of it: at 30 mm no
+   stride fits at all.
+
+   Open this up once the limit hunt is done. The geometry would allow 90 mm at
+   a 125 mm stance, and more than that if the knee stops turn out to be servo
+   side rather than in the leg. */
+static const Gait BASE = { 66.0f, 0.50f, 10.0f, 122.0f, -6.0f };
 
 /* What "speed 100" means. The knee servo sets the ceiling: the 2:1 belt that
    doubled its torque also doubled its speed demand, and peak demand falls in
@@ -390,11 +409,16 @@ void setup()
     Serial.print(F("PWM ")); Serial.print(PWM_HZ);
     Serial.print(F(" Hz, control ")); Serial.print(1000000UL / STEP_US);
     Serial.println(F(" Hz"));
+    Serial.print(F("leg ")); Serial.print(LEG);
+    Serial.print(F(" on channels ")); Serial.print(channel_of(0));
+    Serial.print('-'); Serial.println(channel_of(2));
     Serial.print(F("stride ")); Serial.print(BASE.stride, 0);
+    Serial.print(F(" mm, step ")); Serial.print(BASE.step_h, 0);
     Serial.print(F(" mm, stance ")); Serial.print(BASE.stance_h, 0);
     Serial.print(F(" mm, neutral ")); Serial.print(BASE.neutral_s, 0);
     Serial.print(F(" mm, max ")); Serial.print(max_gait_hz, 2);
     Serial.println(F(" Hz"));
+    Serial.println(F("Conservative: bounded by the swept range, not the geometry."));
     Serial.println(F("All channels released. Type stand, then walk."));
 }
 

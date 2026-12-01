@@ -14,7 +14,7 @@
 #include <stdlib.h>
 
 static const LegGeom G = { 42.0f, 80.0f, 80.0f, +1 };
-static const Gait GT = { 90.0f, 0.50f, 30.0f, 125.0f, -12.0f };
+static const Gait GT = { 66.0f, 0.50f, 10.0f, 122.0f, -6.0f };
 
 static int failures = 0;
 static void check(const char *what, int ok, const char *detail)
@@ -126,9 +126,9 @@ int main(void)
     puts("5. The whole cycle stays reachable and inside the servo limits");
     {
         const ServoCal cal[3] = {
-            { 1650.0f,  646.1f, 1349, 1951 },
-            { 1986.3f,  700.7f, 1100, 1770 },
-            {  185.3f,  646.1f,  850, 2070 },
+            { 1470.0f,  642.0f, 1400, 1540 },
+            { 2002.8f,  663.5f, 1150, 1750 },
+            {  155.8f,  645.9f, 1150, 1750 },
         };
         int unreachable = 0, clamped_count = 0;
         float peak_reach = 0.0f;
@@ -160,12 +160,24 @@ int main(void)
 
     puts("6. Servo mapping");
     {
-        const ServoCal c = { 1986.3f, 700.7f, 1100, 1770 };
+        /* The same table section 5 uses, so a recalibration cannot leave this
+           passing against numbers nothing else believes any more. */
+        const ServoCal c = { 2002.8f, 663.5f, 1150, 1750 };
+        const float t2_neutral = -0.676145f;      /* -38.74 degrees */
         bool cl = false;
-        snprintf(buf, sizeof buf, "%u us at the measured neutral",
-                 servo_pulse(&c, -0.69402f, &cl));
-        check("hip pitch neutral lands back on 1500",
-              abs((int)servo_pulse(&c, -0.69402f, &cl) - 1500) <= 1, buf);
+        const int at_neutral = (int)servo_pulse(&c, t2_neutral, &cl);
+        snprintf(buf, sizeof buf, "%d us, expected 1554", at_neutral);
+        check("hip pitch neutral lands where the bench measured it",
+              abs(at_neutral - 1554) <= 2, buf);
+
+        /* The knee is the one that takes q3 rather than the joint angle. */
+        const ServoCal k = { 155.8f, 645.9f, 1150, 1750 };
+        const float q3_neutral = t2_neutral + 2.0f * 1.352318f;
+        const int knee_at_neutral = (int)servo_pulse(&k, q3_neutral, &cl);
+        snprintf(buf, sizeof buf, "%d us, expected 1466", knee_at_neutral);
+        check("knee neutral lands where the bench measured it",
+              abs(knee_at_neutral - 1466) <= 2, buf);
+
         cl = false;
         servo_pulse(&c, -3.0f, &cl);
         check("the clamp flag is raised when the limit bites", cl, "");
